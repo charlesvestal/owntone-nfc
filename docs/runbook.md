@@ -201,6 +201,18 @@ A router may list several stale `jukebox`, `jukebox-1`, `jukebox-2` entries:
 that is the router disambiguating different MACs (wlan0 and eth0, or earlier
 boards) that all announced the same hostname. Not a fault.
 
+## Inspect playback and AirPlay logs
+
+Both services write to the systemd journal. To inspect today's card reads,
+output selections, OwnTone pairing attempts and errors:
+
+    sudo journalctl -u nfc-jukebox -u owntone --since today --no-pager -o short-iso
+
+The jukebox logs at INFO level. Look for `Recognized card`, `Selecting default
+AirPlay device`, `OwnTone output selection`, and `Playback started`; OwnTone's
+entries around the same timestamp show whether the receiver accepted the
+session.
+
 ## Common failures
 
 | Symptom | Cause | Fix |

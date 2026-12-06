@@ -230,6 +230,7 @@ class Controller:
             self.last_error = f"Unknown card {uid}"
             log.warning(self.last_error)
             return
+        log.info("Recognized card for %s", card.name)
 
         # First card since this service started, and OwnTone may never have
         # stopped: it outlives us, so a redeploy can leave the record still
@@ -253,6 +254,7 @@ class Controller:
 
     def _start(self, card, uid: str) -> None:
         """Put this record on from track 1. Caller holds the lock."""
+        log.info("Starting %s from track 1", card.name)
         intended = self._select_outputs(card)
 
         with self._guarded("forcing shuffle and repeat off"):
@@ -288,6 +290,8 @@ class Controller:
         self._next_playback_check = self._clock() + PLAYBACK_CHECK_INTERVAL_S
         self.now_playing = card.name
         self.state = State.PLAYING
+        log.info("Playback started for %s; expected output IDs: %s",
+                 card.name, ", ".join(intended) if intended else "unknown")
 
     def _started_anyway(self, card, error: Exception | None, resolved=None) -> bool:
         """Did a start that timed out get through regardless?
@@ -330,6 +334,7 @@ class Controller:
         resuming into the local soundcard because nobody took them again would
         be a quiet, baffling failure.
         """
+        log.info("Resuming %s from its saved position", card.name)
         intended = self._select_outputs(card)
 
         with self._guarded("forcing shuffle and repeat off"):
@@ -347,6 +352,8 @@ class Controller:
         self._next_playback_check = self._clock() + PLAYBACK_CHECK_INTERVAL_S
         self.now_playing = card.name
         self.state = State.PLAYING
+        log.info("Playback resumed for %s; expected output IDs: %s",
+                 card.name, ", ".join(intended) if intended else "unknown")
 
     def _select_outputs(self, card) -> list[str] | None:
         """Choose where this record should be audible. Caller holds the lock.
@@ -581,6 +588,8 @@ class Controller:
         """
         self._owntone.set_outputs(ids)
         self._last_set_outputs = set(ids)
+        log.info("OwnTone output selection set to %s",
+                 ", ".join(ids) if ids else "none")
 
     # --- output verification ----------------------------------------------
 
@@ -967,7 +976,13 @@ class Controller:
                     # AirPlay session is still alive. A receiver can disappear
                     # while the flag remains true; cycle the output so the
                     # next card tap asks OwnTone to open a fresh session.
+                    log.info("Default AirPlay device %r (id %s) is still "
+                             "enabled; cycling it to reconnect",
+                             default_name, default_id)
                     self._set_outputs([])
+                else:
+                    log.info("Selecting default AirPlay device %r (id %s)",
+                             default_name, default_id)
                 self._set_outputs(matches)
                 self.last_error = None
                 return matches
