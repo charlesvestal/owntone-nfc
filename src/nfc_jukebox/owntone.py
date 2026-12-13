@@ -5,8 +5,12 @@ OwnTone endpoints.
 """
 from __future__ import annotations
 
+import logging
+import time
 
 import httpx
+
+log = logging.getLogger(__name__)
 
 # OwnTone runs on localhost, so most calls return in 2-3ms. The exception is
 # selecting an AirPlay output: that activates the device, and the AirPlay 2 PTP
@@ -19,6 +23,8 @@ import httpx
 # Ten seconds of unresponsiveness after OwnTone dies is a far better trade than
 # cards that fail whenever a speaker takes its time waking up.
 DEFAULT_TIMEOUT_S = 10.0
+OUTPUT_REQUEST_RETRIES = 1
+OUTPUT_RETRY_DELAY_S = 0.25
 
 # Tags and keywords checked against OwnTone's smart-playlist lexer
 # (src/parsers/smartpl_lexer.l): `path` is the string tag, `disc` and `track`
@@ -98,9 +104,38 @@ class OwnTone:
     # --- internal ---------------------------------------------------------
 
     def _request(self, method: str, path: str, **kwargs) -> httpx.Response:
-        response = self._client.request(method, f"{self._base}{path}", **kwargs)
-        response.raise_for_status()
-        return response
+        # A timeout can happen after OwnTone has handled the request but
+        # before its response reaches us. Retry reads and the output *set*
+        # operation only: both are safe to repeat. In particular, do not
+        # retry queue/play commands here, since that could enqueue twice.
+        retryable = (method.upper() == "GET" or
+                     (method.upper() == "PUT" and path == "/api/outputs/set"))
+        attempts = 1 + (OUTPUT_REQUEST_RETRIES if retryable else 0)
+        for attempt in range(attempts):
+            started = time.monotonic()
+            try:
+                response = self._client.request(
+                    method, f"{self._base}{path}", **kwargs)
+                response.raise_for_status()
+            except httpx.TimeoutException:
+                elapsed = time.monotonic() - started
+                if attempt + 1 == attempts:
+                    log.warning("OwnTone %s %s timed out after %.1fs",
+                                method.upper(), path, elapsed)
+                    raise
+                log.warning("OwnTone %s %s timed out after %.1fs; retrying "
+                            "once", method.upper(), path, elapsed)
+                time.sleep(OUTPUT_RETRY_DELAY_S)
+                continue
+            elapsed = time.monotonic() - started
+            if attempt:
+                log.info("OwnTone %s %s succeeded on retry after %.1fs",
+                         method.upper(), path, elapsed)
+            elif elapsed >= 1.0:
+                log.info("OwnTone %s %s completed in %.1fs",
+                         method.upper(), path, elapsed)
+            return response
+        raise AssertionError("unreachable")
 
     def _outputs(self) -> list[dict]:
         return self._request("GET", "/api/outputs").json()["outputs"]
